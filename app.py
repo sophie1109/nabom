@@ -45,15 +45,35 @@ button[kind="primary"]:hover, button[kind="primaryFormSubmit"]:hover,
 [data-testid="stBaseButton-primary"]:hover, [data-testid="stBaseButton-primaryFormSubmit"]:hover {
   background-color:#344E41 !important; border-color:#344E41 !important;
 }
+.nb-chip {background:#FFFFFF;border:1px solid #D5E2CF;border-radius:999px;padding:4px 12px;
+  font-size:0.88rem;color:#52785B;white-space:nowrap;}
 /* 휴대폰 화면: 로고와 요약 카드를 작게 */
 @media (max-width: 640px) {
   .nb-logo {width:72px !important;}
   .nb-name {font-size:2.2rem !important;}
   div[data-testid="stMetric"] {padding:6px 12px !important;}
   div[data-testid="stMetricValue"] {font-size:1.5rem !important;}
+  .nb-chip {font-size:0.78rem; padding:3px 9px;}
 }
 </style>
 """, unsafe_allow_html=True)
+# 나를봄 소개 (메인 화면 제목 바로 아래에 항상 보여요)
+INTRO = """
+<div style="background:#F1F6EE;border:1px solid #D5E2CF;border-radius:16px;padding:16px 20px;margin-top:16px">
+  <div style="color:#2F3E33;line-height:1.7;font-size:1.0rem">
+    🌿 나의 <b>건강하고 아름다운 하루</b>를 살피기 위해, 먹는 것과 움직임, 몸의 변화와 잠, 마음까지
+    <b>하루의 생활을 기록하고 관리하는</b> AI 웰니스 코치예요.
+  </div>
+  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">
+    <span class="nb-chip">🍽️ <b>식단</b> 칼로리·영양 분석</span>
+    <span class="nb-chip">🏃 <b>움직임</b> 운동·걸음 기록</span>
+    <span class="nb-chip">⚖️ <b>몸과 쉼</b> 체성분·물·수면·사이즈</span>
+    <span class="nb-chip">📝 <b>마음</b> 일기·목표·보상</span>
+    <span class="nb-chip">💬 <b>코치</b> 내 기록을 읽고 대화로 조언</span>
+  </div>
+</div>
+"""
+SIDEBAR_INTRO = "🌿 **나를봄**은 식단·운동·수면·마음을 기록하면 AI 코치가 읽고 나에게 맞게 조언해 주는 웰니스 챗봇이에요."
 st.markdown(f"""
 <div style="display:flex;align-items:center;gap:18px;margin:0 0 0 -6px">
   <div class="nb-logo" style="width:120px;flex-shrink:0">{read_svg("logo.svg")}</div>
@@ -63,7 +83,8 @@ st.markdown(f"""
     <div style="font-size:1.05rem;color:#52785B;margin-top:6px">나를 살피는 하루, 건강하게 피어나는 나.</div>
   </div>
 </div>
-<hr style="border:none;border-top:2px solid #E2EBDD;margin:22px 0 18px 0">
+{INTRO}
+<hr style="border:none;border-top:2px solid #E2EBDD;margin:20px 0 18px 0">
 """, unsafe_allow_html=True)
 
 # 클라우드 비밀번호 (Secrets에 APP_PASSWORD가 있을 때만): 내 API 키를 아무나 쓰지 못하게 막아요.
@@ -76,22 +97,6 @@ if APP_PASSWORD and not st.session_state.get("unlocked"):
         st.error("비밀번호가 맞지 않아요.")
     st.stop()
 
-INTRO = """
-<div style="background:#F1F6EE;border:1px solid #D5E2CF;border-radius:16px;padding:20px 22px;margin-bottom:18px">
-  <div style="font-size:1.15rem;font-weight:700;color:#344E41;margin-bottom:8px">🌿 나를봄은 이런 앱이에요</div>
-  <div style="color:#2F3E33;line-height:1.7">
-    나의 <b>건강하고 아름다운 하루</b>를 살피기 위해,<br>
-    먹는 것과 움직임, 몸의 변화와 잠, 마음까지 <b>하루의 생활을 기록하고 관리하는</b> AI 웰니스 코치예요.
-  </div>
-  <ul style="color:#52785B;margin:12px 0 0 0;line-height:1.8">
-    <li>🍽️ <b>식단</b> 사진이나 글로 남기면 칼로리와 영양 밸런스를 계산해요</li>
-    <li>🏃 <b>움직임</b> 운동과 걸음, 영상 운동까지 기록하고 소모량을 살펴요</li>
-    <li>⚖️ <b>몸과 쉼</b> 체성분, 물, 수면, 사이즈와 바디 사진으로 변화를 지켜봐요</li>
-    <li>📝 <b>마음</b> 오늘의 일기와 단계별 목표·보상으로 꾸준함을 응원해요</li>
-    <li>💬 <b>코치</b> 기록을 모두 읽은 AI 코치가 나에게 맞는 조언을 건네요</li>
-  </ul>
-</div>
-"""
 DISCLAIMER = ("ⓘ 나를봄의 칼로리·영양·운동·컨디션 정보는 AI와 공식으로 계산한 **추정치**이며, "
               "의료적 진단이나 처방이 아니에요. 질환·통증·임신 중이거나 식사 문제가 걱정되면 의사·영양사와 상담하세요.")
 GREETING = (
@@ -203,7 +208,6 @@ def save_profile(new):
 #        프로필이 없으면 여기서 멈추고, 저장하면 기록 화면이 열립니다.
 # ---------------------------------------------------------
 if log["profile"] is None:
-    st.markdown(INTRO, unsafe_allow_html=True)
     start_new, from_backup = st.tabs(["🌱 처음 시작하기", "💾 백업 파일로 이어서 하기"])
     with start_new:
         st.caption("나에게 맞는 칼로리와 조언을 계산하기 위해 필요해요. 음식 취향과 생리 주기는 비워 둬도 괜찮아요.")
@@ -228,6 +232,7 @@ profile = {**DEFAULT_PROFILE, **log["profile"]}  # 새로 생긴 항목은 기�
 # [3] 사이드바: 설정, 프로필, 날짜, 다운로드
 # ---------------------------------------------------------
 with st.sidebar:
+    st.caption(SIDEBAR_INTRO)  # 사이드바에는 한두 줄 소개만
     st.header("⚙️ 설정")
     use_mock = st.toggle(
         "Mock(시뮬레이션) 모드",
@@ -241,8 +246,6 @@ with st.sidebar:
                    "(.env 파일이 app.py와 같은 폴더에 있는지, 이름이 .env.txt가 아닌지 확인해 주세요.)")
     style = st.selectbox("코치 말투", list(agent.STYLE_GUIDE.keys()))
 
-    with st.expander("🌿 나를봄 소개"):
-        st.markdown(INTRO, unsafe_allow_html=True)
 
     st.divider()
     with st.expander("👤 내 프로필"):
