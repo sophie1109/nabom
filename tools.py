@@ -167,15 +167,22 @@ def empty_day():
     return {"weight": None, "body_fat": None, "water_ml": 0, "meals": [], "exercises": []}
 
 
+# 클라우드(여러 사람이 같은 주소로 접속)에서는 기록을 파일에 저장하지 않고
+# 접속한 사람의 화면(세션)에만 둡니다. 그래서 들어올 때마다 빈 상태로 시작해요.
+SESSION_ONLY = False
+
+
 def load_log():
     """data/diet_log.json 파일에서 전체 기록을 불러옵니다."""
-    if not os.path.exists(LOG_FILE):
+    if SESSION_ONLY or not os.path.exists(LOG_FILE):
         return {"profile": None, "days": {}}
     with open(LOG_FILE, "r", encoding="utf-8") as f:
         return json.load(f)
 
 
 def save_log(log):
+    if SESSION_ONLY:  # 클라우드: 파일에 쓰지 않음 (백업 파일로만 보관)
+        return
     os.makedirs(DATA_DIR, exist_ok=True)
     with open(LOG_FILE, "w", encoding="utf-8") as f:
         json.dump(log, f, ensure_ascii=False, indent=2)
@@ -480,6 +487,11 @@ def measurement_text(log):
 # =========================================================
 PHOTO_DIR = os.path.join(DATA_DIR, "photos")
 PHOTO_FREQ_DAYS = {"안 함": None, "주 1회": 7, "2주 1회": 14, "월 1회": 30}
+
+
+def is_valid_backup(data):
+    """불러온 백업 파일이 나를봄 기록 형식인지 확인합니다."""
+    return isinstance(data, dict) and isinstance(data.get("profile"), dict) and isinstance(data.get("days"), dict)
 
 
 def save_body_photo(uploaded_file, photo_date):

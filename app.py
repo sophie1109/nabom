@@ -5,6 +5,7 @@
 import calendar
 import json
 import os
+import uuid
 from datetime import date
 
 import pandas as pd
@@ -66,21 +67,42 @@ if APP_PASSWORD and not st.session_state.get("unlocked"):
         st.error("비밀번호가 맞지 않아요.")
     st.stop()
 
+INTRO = """
+<div style="background:#F1F6EE;border:1px solid #D5E2CF;border-radius:16px;padding:20px 22px;margin-bottom:18px">
+  <div style="font-size:1.15rem;font-weight:700;color:#344E41;margin-bottom:8px">🌿 나를봄은 이런 앱이에요</div>
+  <div style="color:#2F3E33;line-height:1.7">
+    나의 <b>건강하고 아름다운 하루</b>를 살피기 위해,<br>
+    먹는 것과 움직임, 몸의 변화와 잠, 마음까지 <b>하루의 생활을 기록하고 관리하는</b> AI 웰니스 코치예요.
+  </div>
+  <ul style="color:#52785B;margin:12px 0 0 0;line-height:1.8">
+    <li>🍽️ <b>식단</b> 사진이나 글로 남기면 칼로리와 영양 밸런스를 계산해요</li>
+    <li>🏃 <b>움직임</b> 운동과 걸음, 영상 운동까지 기록하고 소모량을 살펴요</li>
+    <li>⚖️ <b>몸과 쉼</b> 체성분, 물, 수면, 사이즈와 바디 사진으로 변화를 지켜봐요</li>
+    <li>📝 <b>마음</b> 오늘의 일기와 단계별 목표·보상으로 꾸준함을 응원해요</li>
+    <li>💬 <b>코치</b> 기록을 모두 읽은 AI 코치가 나에게 맞는 조언을 건네요</li>
+  </ul>
+</div>
+"""
 GREETING = (
     "안녕하세요! 나를 살피는 AI 코치 **나를봄**이에요 🌿\n\n"
-    "1. 왼쪽 **내 프로필**을 먼저 채워 주세요.\n"
-    "2. 앞쪽 탭에서 **식단, 운동, 체성분, 수면**을 기록해 주세요.\n"
-    "3. 그다음 아래 추천 질문을 누르거나 편하게 물어보세요!"
+    "1. 앞쪽 탭에서 **식단, 운동, 체성분, 수면**을 기록해 주세요.\n"
+    "2. 그다음 아래 추천 질문을 누르거나 편하게 물어보세요!"
 )
 MEALS = ["아침", "점심", "저녁", "간식"]
 MEAL_ICONS = {"아침": "🌅", "점심": "☀️", "저녁": "🌙", "간식": "🍪"}
-DEFAULT_PROFILE = {"sex": "여성", "age": 23, "height": 163, "weight": 60.0, "target_weight": 55.0, "goal": "감량",
+DEFAULT_PROFILE = {"sex": None, "age": None, "height": None, "weight": None, "target_weight": None, "goal": None,
                    "likes": "", "dislikes": "", "allergies": "",
                    "track_cycle": False, "last_period": None, "cycle_len": 28, "period_len": 5}
 
 # ---------------------------------------------------------
 # [2] 세션 상태 초기화
 # ---------------------------------------------------------
+# 클라우드: 기록을 접속한 사람의 화면에만 두고, 바디 사진도 접속마다 따로 보관합니다.
+if IS_CLOUD:
+    tools.SESSION_ONLY = True
+    if "sid" not in st.session_state:
+        st.session_state.sid = uuid.uuid4().hex
+    tools.PHOTO_DIR = os.path.join(tools.PHOTO_DIR, st.session_state.sid)
 if "messages" not in st.session_state:
     st.session_state.messages = [{"role": "assistant", "content": GREETING}]  # 첫 인사말
 if "last_response_id" not in st.session_state:
@@ -95,7 +117,91 @@ if "weather" not in st.session_state:
     st.session_state.weather = None  # 불러온 날씨
 
 log = st.session_state.log
-profile = {**DEFAULT_PROFILE, **(log["profile"] or {})}  # 새로 생긴 항목은 기본값으로 채움
+
+
+def load_backup(uploaded):
+    """백업 파일(json)을 읽어 기록을 되돌립니다."""
+    try:
+        data = json.load(uploaded)
+    except Exception:
+        data = None
+    if not tools.is_valid_backup(data):
+        st.error("나를봄 백업 파일이 아니에요. '나를봄_기록백업.json' 파일을 골라 주세요.")
+        return
+    st.session_state.log = data
+    tools.save_log(data)
+    st.rerun()
+
+
+def profile_inputs(p, key):
+    """프로필 입력 칸 (처음 화면과 사이드바에서 같이 사용). 빈 칸은 None"""
+    sexes, goals = ["여성", "남성"], ["감량", "유지", "근육 증가"]
+    out = {}
+    out["sex"] = st.radio("성별", sexes, index=sexes.index(p["sex"]) if p["sex"] else None,
+                          horizontal=True, key=f"{key}_sex")
+    out["age"] = st.number_input("나이", 10, 100, p["age"], placeholder="예: 25", key=f"{key}_age")
+    out["height"] = st.number_input("키 (cm)", 120, 220, p["height"], placeholder="예: 163", key=f"{key}_h")
+    out["weight"] = st.number_input("현재 체중 (kg)", 30.0, 200.0, p["weight"], step=0.1,
+                                    placeholder="예: 60.0", key=f"{key}_w")
+    out["target_weight"] = st.number_input("목표 체중 (kg)", 30.0, 200.0, p["target_weight"], step=0.1,
+                                           placeholder="예: 55.0", key=f"{key}_tw")
+    out["goal"] = st.selectbox("목표", goals, index=goals.index(p["goal"]) if p["goal"] else None,
+                               placeholder="선택해 주세요", key=f"{key}_goal")
+
+    st.markdown("**🍽️ 음식 취향** (선택, 식단 추천에 반영돼요)")
+    out["likes"] = st.text_input("좋아하는 음식·메뉴", p["likes"], placeholder="예: 떡볶이, 연어, 쌀국수", key=f"{key}_lk")
+    out["dislikes"] = st.text_input("싫어하는 음식", p["dislikes"], placeholder="예: 오이, 가지", key=f"{key}_dl")
+    out["allergies"] = st.text_input("알레르기", p["allergies"], placeholder="예: 갑각류, 땅콩", key=f"{key}_al")
+
+    out.update(track_cycle=False, last_period=None, cycle_len=p["cycle_len"], period_len=p["period_len"])
+    if out["sex"] == "여성":
+        st.markdown("**🌸 생리 주기** (선택)")
+        out["track_cycle"] = st.checkbox("운동·식단 추천에 생리 주기 반영하기", p["track_cycle"], key=f"{key}_tc")
+        if out["track_cycle"]:
+            last_date = st.date_input("최근 생리 시작일", value=date.fromisoformat(p["last_period"])
+                                      if p["last_period"] else date.today(), key=f"{key}_lp")
+            out["last_period"] = str(last_date)
+            out["cycle_len"] = st.number_input("평균 주기 (일)", 20, 45, p["cycle_len"], key=f"{key}_cl")
+            out["period_len"] = st.number_input("생리 기간 (일)", 2, 10, p["period_len"], key=f"{key}_pl")
+    return out
+
+
+def save_profile(new):
+    """필수 칸이 다 채워졌는지 확인하고 저장합니다."""
+    missing = [name for k, name in [("sex", "성별"), ("age", "나이"), ("height", "키"), ("weight", "현재 체중"),
+                                    ("target_weight", "목표 체중"), ("goal", "목표")] if new[k] is None]
+    if missing:
+        st.warning("아직 비어 있어요: " + ", ".join(missing))
+        return
+    log["profile"] = new
+    tools.save_log(log)
+    st.rerun()
+
+
+# ---------------------------------------------------------
+# [2-1] 처음 화면: 앱 소개 + 프로필 입력 (또는 백업 불러오기)
+#        프로필이 없으면 여기서 멈추고, 저장하면 기록 화면이 열립니다.
+# ---------------------------------------------------------
+if log["profile"] is None:
+    st.markdown(INTRO, unsafe_allow_html=True)
+    start_new, from_backup = st.tabs(["🌱 처음 시작하기", "💾 백업 파일로 이어서 하기"])
+    with start_new:
+        st.caption("나에게 맞는 칼로리와 조언을 계산하기 위해 필요해요. 음식 취향과 생리 주기는 비워 둬도 괜찮아요.")
+        with st.container(border=True):
+            new_profile = profile_inputs(DEFAULT_PROFILE, "first")
+            if st.button("🌿 나를봄 시작하기", type="primary", use_container_width=True):
+                save_profile(new_profile)
+    with from_backup:
+        st.caption("전에 받아 둔 '나를봄_기록백업.json' 파일을 올리면 프로필과 기록을 그대로 이어서 쓸 수 있어요.")
+        backup = st.file_uploader("백업 파일 올리기", type=["json"], key="first_backup")
+        if backup and st.button("이 파일로 이어서 하기", type="primary"):
+            load_backup(backup)
+    if IS_CLOUD:
+        st.caption("🔒 이 앱은 기록을 서버에 남기지 않아요. 창을 닫거나 새로고침하면 처음 화면으로 돌아오니, "
+                   "마치기 전에 사이드바에서 '내 기록 백업 받기'를 눌러 두세요.")
+    st.stop()
+
+profile = {**DEFAULT_PROFILE, **log["profile"]}  # 새로 생긴 항목은 기본값으로 채움
 
 # ---------------------------------------------------------
 # [3] 사이드바: 설정, 프로필, 날짜, 다운로드
@@ -114,54 +220,25 @@ with st.sidebar:
                    "(.env 파일이 app.py와 같은 폴더에 있는지, 이름이 .env.txt가 아닌지 확인해 주세요.)")
     style = st.selectbox("코치 말투", list(agent.STYLE_GUIDE.keys()))
 
-    # 클라우드에서는 앱이 다시 시작되면 기록 파일이 지워질 수 있어서 백업 기능을 보여 줍니다.
-    if IS_CLOUD:
-        with st.expander("💾 기록 백업·불러오기 (클라우드용)"):
-            st.caption("클라우드 앱은 다시 시작되면 기록이 지워질 수 있어요. 가끔 백업 파일을 받아 두세요. (바디 사진은 포함되지 않아요)")
-            st.download_button("⬇️ 내 기록 백업 받기", json.dumps(log, ensure_ascii=False, indent=2).encode("utf-8"),
-                               file_name="나를봄_기록백업.json", mime="application/json", use_container_width=True)
-            backup = st.file_uploader("백업 파일 불러오기", type=["json"])
-            if backup and st.button("이 파일로 기록 되돌리기", use_container_width=True):
-                st.session_state.log = json.load(backup)
-                tools.save_log(st.session_state.log)
-                st.rerun()
+    with st.expander("🌿 나를봄 소개"):
+        st.markdown(INTRO, unsafe_allow_html=True)
 
     st.divider()
-    with st.expander("👤 내 프로필", expanded=log["profile"] is None):
-        sex = st.radio("성별", ["여성", "남성"], index=["여성", "남성"].index(profile["sex"]), horizontal=True)
-        age = st.number_input("나이", 10, 100, profile["age"])
-        height = st.number_input("키 (cm)", 120, 220, profile["height"])
-        weight = st.number_input("시작 체중 (kg)", 30.0, 200.0, float(profile["weight"]), step=0.1)
-        target_weight = st.number_input("목표 체중 (kg)", 30.0, 200.0, float(profile["target_weight"]), step=0.1)
-        goal = st.selectbox("목표", ["감량", "유지", "근육 증가"], index=["감량", "유지", "근육 증가"].index(profile["goal"]))
-
-        st.markdown("**🍽️ 음식 취향** (식단 추천에 반영돼요)")
-        likes = st.text_input("좋아하는 음식·메뉴", profile["likes"], placeholder="예: 떡볶이, 연어, 쌀국수, 그릭요거트")
-        dislikes = st.text_input("싫어하는 음식", profile["dislikes"], placeholder="예: 오이, 가지")
-        allergies = st.text_input("알레르기", profile["allergies"], placeholder="예: 갑각류, 땅콩")
-
-        track_cycle, last_period, cycle_len, period_len = False, None, profile["cycle_len"], profile["period_len"]
-        if sex == "여성":
-            st.markdown("**🌸 생리 주기** (선택, 내 컴퓨터에만 저장돼요)")
-            track_cycle = st.checkbox("운동·식단 추천에 생리 주기 반영하기", profile["track_cycle"])
-            if track_cycle:
-                last_date = st.date_input("최근 생리 시작일", value=date.fromisoformat(profile["last_period"])
-                                          if profile["last_period"] else date.today())
-                last_period = str(last_date)
-                cycle_len = st.number_input("평균 주기 (일)", 20, 45, profile["cycle_len"])
-                period_len = st.number_input("생리 기간 (일)", 2, 10, profile["period_len"])
-
+    with st.expander("👤 내 프로필"):
+        edited = profile_inputs(profile, "side")
         if st.button("프로필 저장", use_container_width=True):
-            log["profile"] = {"sex": sex, "age": age, "height": height, "weight": weight,
-                              "target_weight": target_weight, "goal": goal,
-                              "likes": likes, "dislikes": dislikes, "allergies": allergies,
-                              "track_cycle": track_cycle, "last_period": last_period,
-                              "cycle_len": cycle_len, "period_len": period_len}
-            tools.save_log(log)
-            st.success("저장했어요!")
-            st.rerun()
-    if log["profile"] is None:
-        st.caption("※ 프로필 저장 전에는 예시 값으로 계산합니다.")
+            save_profile(edited)
+
+    # 기록 백업·불러오기: 다른 기기나 다음 접속에서 이어 쓰기
+    with st.expander("💾 기록 백업·불러오기", expanded=IS_CLOUD):
+        if IS_CLOUD:
+            st.caption("⚠️ 이 앱은 기록을 서버에 남기지 않아요. 창을 닫거나 새로고침하면 사라지니 "
+                       "마치기 전에 꼭 백업을 받아 두세요. (바디 사진은 포함되지 않아요)")
+        st.download_button("⬇️ 내 기록 백업 받기", json.dumps(log, ensure_ascii=False, indent=2).encode("utf-8"),
+                           file_name="나를봄_기록백업.json", mime="application/json", use_container_width=True)
+        backup = st.file_uploader("백업 파일 불러오기", type=["json"], key="side_backup")
+        if backup and st.button("이 파일로 기록 되돌리기", use_container_width=True):
+            load_backup(backup)
 
     st.divider()
     selected_date = st.date_input("📅 기록할 날짜", value=date.today())
