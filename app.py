@@ -36,6 +36,15 @@ st.markdown("""
 div[data-testid="stHorizontalBlock"]:has(div[data-testid="stMetric"]) div[data-testid="stMetric"] {
   background:#F1F6EE; border:1px solid #D5E2CF; border-radius:14px; padding:12px 14px;
 }
+/* 버튼 색을 브랜드 세이지 그린으로 (테마 파일이 없을 때도 같은 색이 되도록) */
+button[kind="primary"], button[kind="primaryFormSubmit"],
+[data-testid="stBaseButton-primary"], [data-testid="stBaseButton-primaryFormSubmit"] {
+  background-color:#52785B !important; border-color:#52785B !important; color:#FFFFFF !important;
+}
+button[kind="primary"]:hover, button[kind="primaryFormSubmit"]:hover,
+[data-testid="stBaseButton-primary"]:hover, [data-testid="stBaseButton-primaryFormSubmit"]:hover {
+  background-color:#344E41 !important; border-color:#344E41 !important;
+}
 /* 휴대폰 화면: 로고와 요약 카드를 작게 */
 @media (max-width: 640px) {
   .nb-logo {width:72px !important;}
@@ -83,6 +92,8 @@ INTRO = """
   </ul>
 </div>
 """
+DISCLAIMER = ("ⓘ 나를봄의 칼로리·영양·운동·컨디션 정보는 AI와 공식으로 계산한 **추정치**이며, "
+              "의료적 진단이나 처방이 아니에요. 질환·통증·임신 중이거나 식사 문제가 걱정되면 의사·영양사와 상담하세요.")
 GREETING = (
     "안녕하세요! 나를 살피는 AI 코치 **나를봄**이에요 🌿\n\n"
     "1. 앞쪽 탭에서 **식단, 운동, 체성분, 수면**을 기록해 주세요.\n"
@@ -102,7 +113,9 @@ if IS_CLOUD:
     tools.SESSION_ONLY = True
     if "sid" not in st.session_state:
         st.session_state.sid = uuid.uuid4().hex
-    tools.PHOTO_DIR = os.path.join(tools.PHOTO_DIR, st.session_state.sid)
+    if "body_photos" not in st.session_state:
+        st.session_state.body_photos = {}  # 바디 사진: 서버 디스크가 아닌 이 접속(메모리)에만 보관
+    tools.SESSION_PHOTOS = st.session_state.body_photos
 if "messages" not in st.session_state:
     st.session_state.messages = [{"role": "assistant", "content": GREETING}]  # 첫 인사말
 if "last_response_id" not in st.session_state:
@@ -147,6 +160,13 @@ def profile_inputs(p, key):
                                            placeholder="예: 55.0", key=f"{key}_tw")
     out["goal"] = st.selectbox("목표", goals, index=goals.index(p["goal"]) if p["goal"] else None,
                                placeholder="선택해 주세요", key=f"{key}_goal")
+
+    if out["height"] and out["sex"]:
+        sw = tools.standard_weight(out["sex"], out["height"])
+        st.caption(f"📏 키 {out['height']}cm의 정상 체중 범위는 **{sw['low']}~{sw['high']}kg** (BMI 18.5~22.9, "
+                   f"대한비만학회 기준), 표준 체중은 약 **{sw['ideal']}kg**이에요. 목표를 정할 때 참고하세요.")
+        if out["target_weight"] and out["target_weight"] < sw["low"]:
+            st.warning(f"목표 체중 {out['target_weight']}kg은 BMI 18.5 아래(저체중)예요. 건강을 위해 {sw['low']}kg 이상을 권해요.")
 
     st.markdown("**🍽️ 음식 취향** (선택, 식단 추천에 반영돼요)")
     out["likes"] = st.text_input("좋아하는 음식·메뉴", p["likes"], placeholder="예: 떡볶이, 연어, 쌀국수", key=f"{key}_lk")
@@ -197,8 +217,9 @@ if log["profile"] is None:
         if backup and st.button("이 파일로 이어서 하기", type="primary"):
             load_backup(backup)
     if IS_CLOUD:
-        st.caption("🔒 이 앱은 기록을 서버에 남기지 않아요. 창을 닫거나 새로고침하면 처음 화면으로 돌아오니, "
-                   "마치기 전에 사이드바에서 '내 기록 백업 받기'를 눌러 두세요.")
+        st.caption("🔒 웹 버전은 기록과 바디 사진을 서버에 저장하지 않고, 지금 열린 화면에만 잠시 보관해요. "
+                   "새로고침하거나 창을 닫으면 사라지니, 마치기 전에 사이드바에서 '내 기록 백업 받기'를 눌러 두세요.")
+    st.caption(DISCLAIMER)
     st.stop()
 
 profile = {**DEFAULT_PROFILE, **log["profile"]}  # 새로 생긴 항목은 기본값으로 채움
@@ -294,12 +315,31 @@ def save_and_rerun():
 # ---------------------------------------------------------
 st.markdown("<div style='font-weight:700;color:#344E41;margin-bottom:6px'>📊 오늘의 요약</div>", unsafe_allow_html=True)
 c1, c2, c3, c4, c5 = st.columns(5)
-c1.metric(f"🍚 섭취 (목표 {summary['target_intake']})", f"{summary['intake']} kcal")
-c2.metric("🔥 운동 소모", f"{summary['exercise_kcal']} kcal")
-c3.metric("⚖️ 칼로리 수지", f"{summary['balance']:+} kcal",
-          help="섭취 - (기초대사량·일상활동 + 운동) 소모. 음수면 적자(감량 방향)입니다.")
-c4.metric(f"💧 수분 (목표 {summary['water_goal_ml']}ml)", f"{summary['water_ml']} ml")
+# 기록하지 않은 항목은 0이 아니라 '미기록'으로 보여 줍니다.
+c1.metric(f"🍚 섭취 (목표 {summary['target_intake']})",
+          f"{summary['intake']} kcal" if summary["meals_logged"] else "미기록")
+c2.metric("🔥 운동 소모", f"{summary['exercise_kcal']} kcal" if summary["ex_logged"] else "미기록")
+c3.metric("⚖️ 칼로리 수지", f"{summary['balance']:+} kcal" if summary["meals_logged"] else "—",
+          help="섭취 - (기초대사량·일상활동 + 운동) 소모. 음수면 적자(감량 방향)입니다. "
+               "식사를 하나 이상 기록하면 계산돼요. (기록한 식사 기준)")
+c4.metric(f"💧 수분 (목표 {summary['water_goal_ml']}ml)",
+          f"{summary['water_ml']} ml" if summary["water_ml"] else "미기록")
 c5.metric(f"📏 체중 (BMI {summary['bmi']})", f"{summary['weight']} kg")
+
+# 🎯 목표 칼로리 산출 근거 + 키에 맞는 표준 체중
+with st.expander("🎯 목표 칼로리는 어떻게 정해졌나요? · 내 키의 표준 체중"):
+    basis, floored = tools.calorie_basis(profile, summary)
+    st.dataframe(pd.DataFrame(basis, columns=["단계", "값", "설명"]), hide_index=True, use_container_width=True)
+    if floored:
+        st.info("감량 폭(-500kcal)을 그대로 빼면 기초대사량보다 적어져서, 몸에 필요한 최소량인 기초대사량을 목표로 잡았어요. "
+                "운동을 기록하면 목표 섭취량도 그만큼 늘어나요.")
+    sw = tools.standard_weight(profile["sex"], profile["height"])
+    st.markdown(f"📏 **키 {profile['height']}cm 기준** 정상 체중 범위 **{sw['low']}~{sw['high']}kg** "
+                f"(BMI 18.5~22.9, 대한비만학회 기준) · 표준 체중 약 **{sw['ideal']}kg** "
+                f"(키(m)² × {21 if profile['sex'] == '여성' else 22}) · 내 목표 체중 {profile['target_weight']}kg")
+    if profile["target_weight"] < sw["low"]:
+        st.warning("목표 체중이 정상 범위보다 낮아요. 프로필에서 목표를 다시 살펴보세요.")
+    st.caption("※ 일반 성인 기준의 추정치예요. 근육량·건강 상태에 따라 알맞은 값은 달라질 수 있어요.")
 
 # 💬 어느 탭에서든 바로 코치에게 묻기 (답은 '코치와 대화' 탭의 대화 기록에도 이어서 남아요)
 with st.form("quick_ask", clear_on_submit=True, border=False):
@@ -341,6 +381,8 @@ if cycle:
     badges.append(f"🌸 {cycle['phase']} (주기 {cycle['day']}일째): {cycle['tip']}")
 since = tools.days_since_last_measure(log, selected_date)
 with notice:
+    if IS_CLOUD:
+        st.caption("💾 웹 버전은 새로고침하거나 창을 닫으면 기록이 사라져요. 사이드바 '기록 백업·불러오기'에서 백업을 받아 두세요.")
     if badges:
         st.caption("  |  ".join(badges))
     for g in newly_achieved:
@@ -352,8 +394,11 @@ with notice:
     if since is None or since >= 7:
         st.caption("📐 이번 주 신체 사이즈를 아직 안 쟀어요. '사이즈·바디 사진' 탭에서 기록해 보세요!"
                    if since is None else f"📐 사이즈를 잰 지 {since}일 지났어요. 이번 주 사이즈를 재 볼까요?")
-st.progress(min(summary["intake"] / summary["target_intake"], 1.0),
-            text=f"오늘 더 먹어도 되는 양: {max(summary['remaining'], 0)} kcal")
+if summary["meals_logged"]:
+    st.progress(min(summary["intake"] / summary["target_intake"], 1.0),
+                text=f"오늘 더 먹어도 되는 양: {max(summary['remaining'], 0)} kcal (기록한 식사 기준)")
+else:
+    st.progress(0.0, text=f"아직 식사 기록이 없어요. 오늘 목표 섭취량은 {summary['target_intake']} kcal예요.")
 
 # 하루 흐름 순서: 기록하기 → 하루 마감(일기, 코치) → 변화 확인(그래프) → 최종 골인 지점(목표·보상)
 tab_food, tab_ex, tab_body, tab_size, tab_diary, tab_chat, tab_chart, tab_goal = st.tabs(
@@ -373,6 +418,7 @@ with tab_food:
     input_key = f"{meal}_{st.session_state.setdefault('food_input_ver', 0)}"  # 저장 후 숫자를 올려 입력창 비우기
     photo = st.file_uploader(f"{meal}에 먹은 음식 사진을 올려주세요", type=["jpg", "jpeg", "png", "webp"],
                              key=f"photo_{input_key}")
+    st.caption("ⓘ 음식 사진은 칼로리 분석을 위해 OpenAI로 보내져요. 사람 얼굴이 나오지 않게 음식만 찍어 주세요.")
     if photo:
         st.image(photo, width=300)
         if st.button("🔍 칼로리 분석하기"):
@@ -507,8 +553,9 @@ with tab_food:
 # [6] 운동 기록: 직접 입력 + 스마트워치 CSV
 # ---------------------------------------------------------
 with tab_ex:
-    st.caption("⌚ 스마트워치 앱의 '오늘 운동' 화면을 보고 입력하거나, 운동 기록 CSV를 올려 주세요. "
-               "(워치 실시간 연동은 이번 버전에서는 지원하지 않아요.)")
+    st.caption("⌚ 갤럭시 워치, 미밴드, 애플워치 등 스마트워치는 **직접 입력**과 **CSV 파일** 방식으로 지원해요. "
+               "워치 앱(삼성 헬스, Mi Fitness, 건강 앱 등)에서 확인한 운동 시간·소모 칼로리·걸음수를 옮겨 적거나 CSV로 올려 주세요. "
+               "실시간 자동 연동은 지원하지 않아요.")
     col_a, col_b = st.columns(2)
     with col_a:
         # 폼 대신 일반 입력칸: '직접 입력'을 고르면 바로 이름 칸이 나타나요
@@ -537,7 +584,10 @@ with tab_ex:
                 save_and_rerun()
             except Exception as e:
                 st.error(f"CSV 형식을 확인해 주세요: {e}")
-        st.caption("예시 파일: sample_watch_data.csv")
+        sample_csv = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sample_watch_data.csv")
+        if os.path.exists(sample_csv):
+            with open(sample_csv, "rb") as f:
+                st.download_button("📄 CSV 예시 파일 받기", f.read(), file_name="sample_watch_data.csv", mime="text/csv")
 
     # 유튜브 영상을 보고 따라 했다면: 링크 + 시간 + 강도 -> AI가 칼로리 추정·조언
     with st.expander("▶️ 유튜브 영상 보고 따라 했어요", expanded=True):
@@ -792,7 +842,13 @@ with tab_size:
 
     # 바디 사진 (눈바디): 주기를 고르고, 처음 사진과 최근 사진을 나란히 비교
     st.divider()
-    st.markdown("**📷 바디 사진** (내 컴퓨터의 data/photos 폴더에만 저장되고, AI에게 보내지 않아요)")
+    st.markdown("**📷 바디 사진** (AI에게 보내지 않고, 비교용으로만 보여 줘요)")
+    if IS_CLOUD:
+        st.caption("🔒 웹 버전: 사진을 서버에 저장하지 않고 지금 열린 화면에만 잠시 보관해요. "
+                   "새로고침하거나 창을 닫으면 바로 사라지고, 백업 파일에도 들어가지 않아요.")
+    else:
+        st.caption("🔒 내 컴퓨터의 data/photos 폴더에만 저장돼요. 아래 '사진 관리'에서 언제든 지울 수 있어요.")
+    st.caption("🙈 얼굴은 찍지 말고 목 아래만 찍는 걸 권해요. 같은 장소, 같은 자세, 같은 옷차림이면 비교가 쉬워요.")
     freq_list = list(tools.PHOTO_FREQ_DAYS.keys())
     freq = st.radio("사진 기록 주기", freq_list, horizontal=True,
                     index=freq_list.index(log["settings"]["photo_freq"]))
@@ -821,6 +877,18 @@ with tab_size:
                 gcols = st.columns(4)
                 for i, (d, path) in enumerate(photos):
                     gcols[i % 4].image(path, caption=d)
+    if photos:
+        with st.expander(f"🗑️ 사진 관리 ({len(photos)}장)"):
+            for d, _ in photos:
+                pm1, pm2 = st.columns([3, 1], vertical_alignment="center")
+                pm1.write(f"📷 {d}")
+                if pm2.button("삭제", key=f"del_photo_{d}"):
+                    tools.delete_body_photo(d)
+                    st.rerun()
+            if len(photos) > 1 and st.button("모든 바디 사진 지우기"):
+                for d, _ in photos:
+                    tools.delete_body_photo(d)
+                st.rerun()
 
 # ---------------------------------------------------------
 # [7-3] 단계별 목표와 보상
@@ -1018,4 +1086,5 @@ with tab_chat:
         d2.download_button("📝 마크다운(.md)", data=report_md.encode("utf-8"),
                            file_name=f"나를봄_리포트_{day_key}.md", mime="text/markdown", use_container_width=True)
 
-st.caption("※ 칼로리와 소모량은 사진·공식·워치 값을 바탕으로 한 추정치입니다. 질환이 있거나 통증이 있으면 전문가와 상담하세요.")
+st.divider()
+st.caption(DISCLAIMER)

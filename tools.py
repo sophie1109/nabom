@@ -144,6 +144,40 @@ def calc_bmi(height_cm, weight_kg):
 # =========================================================
 # 3. 스마트워치 운동 기록 CSV 읽기
 # =========================================================
+def standard_weight(sex, height_cm):
+    """키로 본 표준 체중 범위 (대한비만학회 BMI 기준: 18.5~22.9 정상)"""
+    h = height_cm / 100
+    return {
+        "low": round(18.5 * h * h, 1),   # BMI 18.5 (저체중 경계)
+        "high": round(22.9 * h * h, 1),  # BMI 22.9 (정상 상한)
+        "ideal": round((21 if sex == "여성" else 22) * h * h, 1),  # 표준체중 = 키(m)² × 21(여)/22(남)
+    }
+
+
+def calorie_basis(profile, summary):
+    """목표 섭취 칼로리를 어떻게 계산했는지 단계별로 돌려줍니다."""
+    gap = {"감량": -500, "유지": 0, "근육 증가": 300}[profile["goal"]]
+    raw = summary["total_burn"] + gap
+    steps = [
+        ("① 기초대사량", f"{summary['bmr']} kcal",
+         "인바디 측정값" if summary["bmr_source"] == "인바디 측정값"
+         else f"Mifflin-St Jeor 공식 ({profile['sex']}, {profile['age']}세, {profile['height']}cm, {summary['weight']}kg)"),
+        ("② 일상 활동 포함", f"{summary['daily_burn']} kcal", "기초대사량 × 1.2 (주로 앉아서 생활하는 수준)"),
+        ("③ 운동 소모 더하기", f"+{summary['exercise_kcal']} kcal", "오늘 기록한 운동"),
+        ("④ 목표 반영", f"{gap:+} kcal", f"'{profile['goal']}' 목표 (감량 -500, 유지 0, 근육 증가 +300)"),
+    ]
+    floored = raw < summary["bmr"]
+    steps.append(("⑤ 오늘 목표 섭취", f"{summary['target_intake']} kcal",
+                  f"계산값 {raw}kcal가 기초대사량보다 낮아서, 안전을 위해 기초대사량으로 맞췄어요"
+                  if floored else "②+③+④"))
+    return steps, floored
+
+
+def calorie_basis_text(profile, summary):
+    steps, floored = calorie_basis(profile, summary)
+    return " → ".join(f"{a} {b}" for a, b, _ in steps) + (" (기초대사량 하한 적용)" if floored else "")
+
+
 def read_watch_csv(uploaded_csv):
     """스마트워치 앱에서 내보낸 CSV(또는 직접 만든 CSV)를 운동 목록으로 바꿉니다.
     필요한 열: 운동종류, 운동시간(분), 소모칼로리(kcal)  /  선택: 날짜, 걸음수"""
@@ -262,7 +296,10 @@ def summarize_day(profile, day):
         "intake": intake,
         "protein": protein,
         "exercise_kcal": exercise_kcal,
-        "balance": intake - plan["total_burn"],  # +면 남은 칼로리, -면 적자
+        # 식사를 하나도 기록하지 않은 날은 '0kcal 먹음'이 아니라 '미기록'이라서 수지를 계산하지 않아요.
+        "meals_logged": bool(day["meals"]),
+        "ex_logged": bool(day["exercises"]),
+        "balance": intake - plan["total_burn"] if day["meals"] else None,  # +면 남은 칼로리, -면 적자
         "remaining": plan["target_intake"] - intake,  # 오늘 더 먹어도 되는 양
         **plan,
     }
@@ -281,6 +318,20 @@ def day_to_text(profile, day, summary, weather=None, cycle=None, body_text="기�
                   if cycle else "미입력 또는 해당 없음")
     nutri = "\n".join(f"- {r['영양소']}: {r['오늘 섭취']} / 권장 {r['하루 권장']} ({r['상태']})"
                       for r in nutrition_balance(day, summary)) if day["meals"] else "- 음식 기록 없음"
+    if summary["meals_logged"]:
+        kcal_text = (f"섭취 {summary['intake']}kcal(기록한 식사 기준) / 목표 섭취 {summary['target_intake']}kcal, "
+                     f"오늘 더 먹어도 되는 양 {summary['remaining']}kcal, 총 소모 추정 {summary['total_burn']}kcal, "
+                     f"칼로리 수지 {summary['balance']:+}kcal (음수면 적자), "
+                     f"단백질 {summary['protein']}g / 목표 {summary['protein_goal_g']}g")
+    else:
+        kcal_text = (f"식사 기록 없음 (아직 기록하지 않은 것이며 0kcal를 먹었다는 뜻이 아님. "
+                     f"칼로리 적자·영양 부족으로 판단하지 말 것) / 목표 섭취 {summary['target_intake']}kcal")
+    kcal_text += (f", 운동 소모 {summary['exercise_kcal']}kcal" if summary["ex_logged"]
+                  else ", 운동 기록 없음 (아직 기록하지 않음, 운동을 안 했다고 단정하지 말 것)")
+    water_text = (f"{summary['water_ml']}ml / 목표 {summary['water_goal_ml']}ml" if summary["water_ml"]
+                  else f"기록 없음 (목표 {summary['water_goal_ml']}ml)")
+    def u(v, unit):  # 값이 없으면 '미입력', 있으면 단위 붙이기
+        return f"{v}{unit}" if v else "미입력"
     sl = day.get("sleep")
     sleep_text = f"{sl['bed']} 취침 → {sl['wake']} 기상, 총 {sl['hours']}시간, 잠의 질 {sl['quality']}" if sl else "기록 없음"
     return f"""[사용자 프로필] {profile['sex']}, {profile['age']}세, 키 {profile['height']}cm,
@@ -289,14 +340,12 @@ def day_to_text(profile, day, summary, weather=None, cycle=None, body_text="기�
 / 알레르기: {profile.get('allergies') or '없음'}
 [날씨] {weather_text}
 [생리 주기] {cycle_text}
-[남은 칼로리] 오늘 더 먹어도 되는 양 {summary['remaining']}kcal
-[오늘의 몸 상태] 체중 {summary['weight']}kg, 골격근량 {summary['muscle'] or '미입력'}kg,
-체지방량 {summary['fat_mass'] or '미입력'}kg, 체수분 {summary['body_water'] or '미입력'}L,
-체지방률 {summary['body_fat'] or '미입력'}%, BMI {summary['bmi']}, 기초대사량 {summary['bmr']}kcal({summary['bmr_source']}),
-수분 섭취 {summary['water_ml']}ml / 목표 {summary['water_goal_ml']}ml
-[칼로리] 섭취 {summary['intake']}kcal / 목표 섭취 {summary['target_intake']}kcal,
-운동 소모 {summary['exercise_kcal']}kcal, 총 소모 추정 {summary['total_burn']}kcal,
-칼로리 수지 {summary['balance']:+}kcal (음수면 적자), 단백질 {summary['protein']}g / 목표 {summary['protein_goal_g']}g
+[칼로리 목표 산출] {calorie_basis_text(profile, summary)}
+[오늘의 몸 상태] 체중 {summary['weight']}kg, 골격근량 {u(summary['muscle'], 'kg')},
+체지방량 {u(summary['fat_mass'], 'kg')}, 체수분 {u(summary['body_water'], 'L')},
+체지방률 {u(summary['body_fat'], '%')}, BMI {summary['bmi']}, 기초대사량 {summary['bmr']}kcal({summary['bmr_source']}),
+수분 섭취 {water_text}
+[칼로리] {kcal_text}
 [지난밤 수면] {sleep_text}
 [오늘 먹은 음식]
 {meals}
@@ -483,7 +532,7 @@ def measurement_text(log):
 
 
 # =========================================================
-# 9. 바디 사진 (눈바디) - 내 컴퓨터의 data/photos 폴더에만 저장
+# 9. 바디 사진 (눈바디) - 내 컴퓨터: data/photos 폴더 / 클라우드: 접속 중 메모리에만 보관
 # =========================================================
 PHOTO_DIR = os.path.join(DATA_DIR, "photos")
 PHOTO_FREQ_DAYS = {"안 함": None, "주 1회": 7, "2주 1회": 14, "월 1회": 30}
@@ -494,7 +543,13 @@ def is_valid_backup(data):
     return isinstance(data, dict) and isinstance(data.get("profile"), dict) and isinstance(data.get("days"), dict)
 
 
+SESSION_PHOTOS = None  # 클라우드: {날짜: 사진 바이트} (서버 디스크에 저장하지 않고 접속 중에만 메모리에 보관)
+
+
 def save_body_photo(uploaded_file, photo_date):
+    if SESSION_PHOTOS is not None:
+        SESSION_PHOTOS[str(photo_date)] = uploaded_file.getvalue()
+        return None
     os.makedirs(PHOTO_DIR, exist_ok=True)
     ext = uploaded_file.name.split(".")[-1].lower()
     path = os.path.join(PHOTO_DIR, f"{photo_date}.{ext}")
@@ -504,10 +559,22 @@ def save_body_photo(uploaded_file, photo_date):
 
 
 def list_body_photos():
-    """[(날짜, 파일 경로), ...] 날짜순"""
+    """[(날짜, 파일 경로 또는 사진 바이트), ...] 날짜순"""
+    if SESSION_PHOTOS is not None:
+        return sorted(SESSION_PHOTOS.items())
     if not os.path.exists(PHOTO_DIR):
         return []
     return sorted((name.split(".")[0], os.path.join(PHOTO_DIR, name)) for name in os.listdir(PHOTO_DIR))
+
+
+def delete_body_photo(photo_date):
+    """사진 한 장을 완전히 지웁니다."""
+    if SESSION_PHOTOS is not None:
+        SESSION_PHOTOS.pop(photo_date, None)
+        return
+    for d, path in list_body_photos():
+        if d == photo_date:
+            os.remove(path)
 
 
 def photo_days_left(freq, today):
@@ -754,7 +821,9 @@ def holistic_check(summary, day, cycle):
     ex_kcal = summary["exercise_kcal"]
     steps = sum(e.get("steps", 0) or 0 for e in day["exercises"])
     step_txt = f", {steps:,}걸음" if steps else ""
-    if ex_kcal >= 300 or steps >= 8000:
+    if not day["exercises"]:
+        rows.append(("🏃 활동량", "⚪", "기록 없음", "'운동 기록' 탭에서 운동이나 걸음수를 기록해 주세요"))
+    elif ex_kcal >= 300 or steps >= 8000:
         rows.append(("🏃 활동량", "🟢", f"{ex_kcal}kcal{step_txt}", "활동량이 충분해요. 회복과 단백질을 챙기세요"))
         notes.append("활동량 많음")
     elif ex_kcal >= 100 or steps >= 4000:
@@ -765,7 +834,7 @@ def holistic_check(summary, day, cycle):
 
     # 4) 섭취 칼로리 (목표 대비)
     intake, target = summary["intake"], summary["target_intake"]
-    if intake == 0:
+    if not day["meals"]:
         rows.append(("🍚 섭취 칼로리", "⚪", "기록 없음", "'식단 기록' 탭에서 먹은 음식을 기록해 주세요"))
     else:
         ratio = intake / target
@@ -776,7 +845,8 @@ def holistic_check(summary, day, cycle):
             rows.append(("🍚 섭취 칼로리", "🟢", f"{intake}/{target}kcal", "목표에 잘 맞췄어요"))
         else:
             rows.append(("🍚 섭취 칼로리", "🟡", f"{intake}/{target}kcal", f"아직 {target - intake}kcal 더 먹어도 돼요"))
-            if summary["bmr"] > intake:
+            # 저녁까지 기록한 날만 '섭취 부족'으로 봐요. (하루 중간엔 아직 먹을 끼니가 남아 있으니까요)
+            if summary["bmr"] > intake and any(m["meal"] == "저녁" for m in day["meals"]):
                 notes.append("섭취 부족")
 
     # 서로 겹칠 때 생기는 영향 (규칙 기반 종합 메모)
