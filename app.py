@@ -7,6 +7,7 @@ import json
 import os
 import uuid
 from datetime import date
+from datetime import time as dt_time
 
 import pandas as pd
 import streamlit as st
@@ -755,10 +756,17 @@ with tab_body:
     st.markdown("**😴 지난밤 수면**")
     sleep = day.get("sleep") or {}
     with st.form("sleep_form"):
+        # 시와 분을 각각 드롭다운으로 골라요 (분은 1분 단위)
+        def time_pick(col, label, default, key):
+            col.markdown(f"**{label}**")
+            h_col, m_col = col.columns(2)
+            hh = h_col.selectbox("시", range(24), index=default.hour, format_func=lambda h: f"{h:02d}시", key=f"{key}_h")
+            mm = m_col.selectbox("분", range(60), index=default.minute, format_func=lambda m: f"{m:02d}분", key=f"{key}_m")
+            return dt_time(hh, mm)
+
         t1, t2 = st.columns(2)
-        # step=60: 1분 단위로 고를 수 있어요 (칸을 눌러 23:47처럼 직접 입력해도 돼요)
-        bed = t1.time_input("잠자리에 든 시간", tools.parse_time(sleep.get("bed", "23:30")), step=60)
-        wake = t2.time_input("깬 시간", tools.parse_time(sleep.get("wake", "07:00")), step=60)
+        bed = time_pick(t1, "🛏️ 잠자리에 든 시간", tools.parse_time(sleep.get("bed", "23:30")), "bed")
+        wake = time_pick(t2, "⏰ 깬 시간", tools.parse_time(sleep.get("wake", "07:00")), "wake")
         old_q = sleep.get("quality") if sleep.get("quality") in tools.SLEEP_QUALITY else "😐 보통"
         quality = st.select_slider("잠의 질", tools.SLEEP_QUALITY, old_q)
         if st.form_submit_button("수면 저장"):
