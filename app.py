@@ -300,6 +300,38 @@ c3.metric("⚖️ 칼로리 수지", f"{summary['balance']:+} kcal",
           help="섭취 - (기초대사량·일상활동 + 운동) 소모. 음수면 적자(감량 방향)입니다.")
 c4.metric(f"💧 수분 (목표 {summary['water_goal_ml']}ml)", f"{summary['water_ml']} ml")
 c5.metric(f"📏 체중 (BMI {summary['bmi']})", f"{summary['weight']} kg")
+
+# 💬 어느 탭에서든 바로 코치에게 묻기 (답은 '코치와 대화' 탭의 대화 기록에도 이어서 남아요)
+with st.form("quick_ask", clear_on_submit=True, border=False):
+    qa1, qa2 = st.columns([5, 1], vertical_alignment="bottom")
+    quick_q = qa1.text_input("🌿 코치에게 바로 물어보기", placeholder="예: 지금 배고픈데 뭐 먹을까? / 오늘 운동 뭐 하면 좋아?")
+    ask = qa2.form_submit_button("물어보기", type="primary", use_container_width=True)
+if ask and quick_q.strip():
+    with st.spinner("오늘 기록을 살펴보는 중..."):
+        try:
+            ai_text, new_id = agent.get_ai_response(
+                user_text=quick_q, today_text=today_text,
+                previous_id=st.session_state.last_response_id, style=style, use_mock=use_mock,
+            )
+        except Exception as e:
+            ai_text, new_id = f"⚠️ 답변을 가져오지 못했어요: {e}", st.session_state.last_response_id
+    st.session_state.messages += [{"role": "user", "content": quick_q},
+                                  {"role": "assistant", "content": ai_text}]
+    st.session_state.last_response_id = new_id
+    st.session_state.quick_answer = (quick_q, ai_text)
+# 답변 자리도 항상 같은 자리에 둡니다 (보던 탭이 바뀌지 않도록)
+quick_box = st.container()
+if st.session_state.get("quick_answer"):
+    q, a = st.session_state.quick_answer
+    with quick_box:
+        with st.container(border=True, height=320):  # 답이 길면 이 안에서 스크롤
+            st.markdown(f"🙋 **{q}**")
+            st.markdown(a)
+        if st.button("✕ 답변 닫기", key="close_quick"):
+            st.session_state.quick_answer = None
+            st.rerun()
+        st.caption("이어서 대화하려면 '💬 코치와 대화' 탭으로 가세요. 방금 나눈 대화도 거기에 남아 있어요.")
+
 # 안내 문구 자리 (항상 같은 자리에 두어야 기록 후에도 보던 탭이 유지됩니다)
 notice = st.container()
 badges = []
