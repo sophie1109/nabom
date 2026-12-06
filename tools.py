@@ -178,6 +178,26 @@ def calorie_basis_text(profile, summary):
     return " → ".join(f"{a} {b}" for a, b, _ in steps) + (" (기초대사량 하한 적용)" if floored else "")
 
 
+# 워치가 없을 때: 운동 강도(MET)로 소모 칼로리 추정
+# 출처: 신체활동 목록표(Compendium of Physical Activities)의 대표값을 단순화
+MET_TABLE = {  # 운동: (가볍게, 보통, 힘들게)
+    "걷기": (3.0, 3.5, 4.3),
+    "달리기": (7.0, 9.0, 11.0),
+    "실내 사이클": (3.5, 6.8, 8.8),
+    "수영": (5.8, 7.0, 9.8),
+    "근력 운동": (3.5, 5.0, 6.0),
+    "요가/스트레칭": (2.3, 2.5, 4.0),
+}
+INTENSITIES = ["가볍게", "보통", "힘들게"]
+
+
+def estimate_exercise_kcal(ex_type, minutes, weight_kg, intensity="보통"):
+    """소모 칼로리(kcal) = MET × 체중(kg) × 운동 시간(시간). (MET, kcal)을 돌려줍니다."""
+    mets = MET_TABLE.get(ex_type, (3.0, 4.5, 6.0))  # 표에 없는 운동은 일반적인 값 사용
+    met = mets[INTENSITIES.index(intensity)]
+    return met, round(met * weight_kg * minutes / 60)
+
+
 def read_watch_csv(uploaded_csv):
     """스마트워치 앱에서 내보낸 CSV(또는 직접 만든 CSV)를 운동 목록으로 바꿉니다.
     필요한 열: 운동종류, 운동시간(분), 소모칼로리(kcal)  /  선택: 날짜, 걸음수"""

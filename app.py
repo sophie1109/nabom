@@ -558,7 +558,7 @@ with tab_food:
 with tab_ex:
     st.caption("⌚ 갤럭시 워치, 미밴드, 애플워치 등 스마트워치는 **직접 입력**과 **CSV 파일** 방식으로 지원해요. "
                "워치 앱(삼성 헬스, Mi Fitness, 건강 앱 등)에서 확인한 운동 시간·소모 칼로리·걸음수를 옮겨 적거나 CSV로 올려 주세요. "
-               "실시간 자동 연동은 지원하지 않아요.")
+               "실시간 자동 연동은 지원하지 않아요. 워치가 없으면 '워치 없이 예상값 계산'을 골라 주세요.")
     col_a, col_b = st.columns(2)
     with col_a:
         # 폼 대신 일반 입력칸: '직접 입력'을 고르면 바로 이름 칸이 나타나요
@@ -569,13 +569,25 @@ with tab_ex:
         if ex_type == "직접 입력":
             custom_ex = st.text_input("운동 이름", placeholder="예: 줄넘기, 필라테스, 등산", key=f"ex_name_{ex_ver}")
         minutes = st.number_input("운동 시간 (분)", 0, 600, 30, key=f"ex_min_{ex_ver}")
-        ex_kcal = st.number_input("소모 칼로리 (워치 표시값, kcal)", 0, 3000, 150, key=f"ex_kcal_{ex_ver}")
+        kcal_mode = st.radio("소모 칼로리", ["⌚ 워치 값 입력", "🧮 워치 없이 예상값 계산"], horizontal=True,
+                             key=f"ex_mode_{ex_ver}")
+        if kcal_mode.startswith("⌚"):
+            ex_kcal = st.number_input("소모 칼로리 (워치 표시값, kcal)", 0, 3000, 150, key=f"ex_kcal_{ex_ver}")
+            ex_source = "직접 입력"
+        else:
+            intensity = st.select_slider("운동 강도", tools.INTENSITIES, "보통", key=f"ex_int_{ex_ver}",
+                                         help="가볍게: 대화가 편함 / 보통: 숨이 차지만 말은 가능 / 힘들게: 말하기 어려움")
+            met, ex_kcal = tools.estimate_exercise_kcal(ex_type, minutes, summary["weight"], intensity)
+            st.info(f"예상 소모 칼로리 **약 {ex_kcal} kcal**  \n"
+                    f"= 운동 강도 {met} MET × 체중 {summary['weight']}kg × {minutes}분({round(minutes / 60, 2)}시간)")
+            st.caption("※ 운동 강도(MET) 표준값으로 계산한 추정치예요. 실제 소모량은 사람마다 달라요.")
+            ex_source = f"예상값 ({intensity}, {met} MET)"
         if st.button("운동 추가"):
             if ex_type == "직접 입력" and not custom_ex.strip():
                 st.warning("운동 이름을 적어 주세요.")
             else:
                 day["exercises"].append({"type": custom_ex.strip() or ex_type, "minutes": minutes, "kcal": ex_kcal,
-                                         "steps": 0, "source": "직접 입력"})
+                                         "steps": 0, "source": ex_source})
                 st.session_state.ex_ver += 1
                 save_and_rerun()
     with col_b:
